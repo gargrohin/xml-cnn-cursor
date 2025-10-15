@@ -1,13 +1,28 @@
 # XML-CNN Implementation
 
-PyTorch implementation of XML-CNN (Deep Learning for Extreme Multi-label Text Classification) from scratch, with adaptations for bag-of-words features.
+PyTorch implementation of XML-CNN (Deep Learning for Extreme Multi-label Text Classification) from scratch.
+
+## ⚠️ Current Status: DATA ACQUISITION PHASE
+
+**Goal**: Reproduce results from "Deep Learning for Extreme Multi-label Text Classification" paper
+
+**Blocker**: The paper uses **raw text documents** as input, but we currently have **BOW TF-IDF features**. 
+
+🚨 **Action Required**: Need to obtain raw text data to proceed with reproduction.
+
+See **[CURRENT_STATUS_SUMMARY.md](CURRENT_STATUS_SUMMARY.md)** for immediate status and **[DATA_ACQUISITION_PLAN.md](DATA_ACQUISITION_PLAN.md)** for strategy.
+
+---
 
 ## 📋 Project Overview
 
 This project aims to:
-1. Reproduce XML-CNN model architecture
-2. Train on extreme multi-label classification benchmarks (starting with RCV1)
-3. Document the complete process, challenges, and solutions
+1. ✅ Reproduce XML-CNN model architecture
+2. ✅ Implement complete training/evaluation pipeline
+3. ✅ Document the complete process, challenges, and solutions
+4. ⏳ **Obtain raw text datasets** (current blocker)
+5. ⏳ Train and evaluate on benchmark datasets
+6. ⏳ Reproduce paper results
 
 **📝 For detailed project progress, findings, and technical decisions, see [PROJECT_LOG.md](PROJECT_LOG.md)**
 
