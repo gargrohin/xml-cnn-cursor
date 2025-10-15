@@ -1167,6 +1167,39 @@ python train_amazon.py \
 
 ---
 
+---
+
+### October 15, 2025 - EUR-Lex Dataset Investigation (HuggingFace)
+**Source**: [HuggingFace MultiEURLEX](https://huggingface.co/datasets/coastalcph/multi_eurlex)
+
+**Finding**: MultiEURLEX dataset available with raw text!
+
+**Dataset Details**:
+- **65k EU legal documents** in 23 languages
+- **Raw text available** (suitable for XML-CNN)
+- Chronologically split: 55k train, 5k dev, 5k test
+- Multi-label classification with EUROVOC concepts
+- 4 label granularities (levels 1-3, plus original)
+
+**Comparison with Paper**:
+- Paper's EUR-Lex: 57k samples, 3,865 labels, English only
+- HuggingFace MultiEURLEX: 65k samples, multilingual, temporal concept drift
+- Likely the **same or updated version** of dataset used in paper
+
+**Issue**: 
+- Dataset uses deprecated loading script in HuggingFace
+- Cannot directly load with `datasets.load_dataset()`
+- Would need manual download or conversion to Parquet
+
+**Decision**: 
+- ✅ **Continue with AmazonCat-13K** (already working, 1.2M samples)
+- ⏳ EUR-Lex can be explored later if needed for paper comparison
+- AmazonCat-13K is actually **larger** and more relevant for reproduction
+
+**Status**: EUR-Lex noted as alternative, but not blocking current work
+
+---
+
 **Last Updated**: October 15, 2025
-**Status**: ✅ Complete pipeline validated! Ready for full-scale training.
+**Status**: ✅ Complete pipeline validated! EUR-Lex noted as alternative. Ready for full-scale training on AmazonCat-13K.
 
