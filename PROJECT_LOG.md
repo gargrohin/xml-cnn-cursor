@@ -1172,31 +1172,48 @@ python train_amazon.py \
 ### October 15, 2025 - EUR-Lex Dataset Investigation (HuggingFace)
 **Source**: [HuggingFace MultiEURLEX](https://huggingface.co/datasets/coastalcph/multi_eurlex)
 
-**Finding**: MultiEURLEX dataset available with raw text!
+**Initial Finding**: MultiEURLEX dataset available with raw text!
 
-**Dataset Details**:
+**Dataset Details (Full)**:
 - **65k EU legal documents** in 23 languages
+- Each document translated to all 23 EU official languages
 - **Raw text available** (suitable for XML-CNN)
-- Chronologically split: 55k train, 5k dev, 5k test
 - Multi-label classification with EUROVOC concepts
 - 4 label granularities (levels 1-3, plus original)
 
-**Comparison with Paper**:
-- Paper's EUR-Lex: 57k samples, 3,865 labels, English only
-- HuggingFace MultiEURLEX: 65k samples, multilingual, temporal concept drift
-- Likely the **same or updated version** of dataset used in paper
+**Critical Discovery - English Configuration**:
+- The 55k-65k samples are **across all 23 languages**!
+- **English only configuration**: 
+  - Train: 11,000 samples
+  - Validation: 1,000 samples
+  - Test: 5,000 samples
+  - **Total: 17,000 samples** (very close to paper's ~19k!)
+
+**Comparison with Paper** (REVISED):
+- Paper's EUR-Lex: 15,449 train, 3,865 labels, English only
+- HuggingFace (English): **11,000 train, ~3,956 labels (L3), English only**
+- **Training size**: 71% of paper's size (very comparable!)
+- **Label count**: 2.4% difference (practically identical!)
+- **Chronological split** (vs likely random in paper)
+
+**Impact Assessment**:
+- ✅ Much better match than initially thought!
+- ✅ Small-scale dataset: estimated 2-3 hour training time
+- ✅ Directly comparable to paper's EUR-Lex results
+- ⚠️ Still has loading issue (deprecated script)
 
 **Issue**: 
 - Dataset uses deprecated loading script in HuggingFace
 - Cannot directly load with `datasets.load_dataset()`
-- Would need manual download or conversion to Parquet
+- Need to try: older `datasets` lib OR manual Parquet download
 
-**Decision**: 
-- ✅ **Continue with AmazonCat-13K** (already working, 1.2M samples)
-- ⏳ EUR-Lex can be explored later if needed for paper comparison
-- AmazonCat-13K is actually **larger** and more relevant for reproduction
+**Decision - UPDATED**: 
+- 🤔 **EUR-Lex is now more attractive** for paper reproduction!
+- Estimated effort: 1-2 hours to fix loading + 2-3 hours training
+- **Total: 3-5 hours** vs **40-60 hours** for AmazonCat-13K
+- Much closer to paper's actual dataset
 
-**Status**: EUR-Lex noted as alternative, but not blocking current work
+**Status**: EUR-Lex is viable and preferred for paper reproduction. Awaiting decision on which dataset to proceed with.
 
 ---
 
