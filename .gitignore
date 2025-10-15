@@ -1,0 +1,74 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+venv/
+env/
+ENV/
+.venv
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Data and models
+data/
+models/
+test_models/
+*.pt
+*.pth
+*.npz
+*.pkl
+*.bin
+
+# Logs and outputs
+*.log
+logs/
+outputs/
+results/
+experiments_summary.json
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+test_*.py
+test_output.txt
+
+# Keep only essential test script
+!test_data_loading.py
+
+# Data archives
+*.zip
+*.tar.gz
+*.tgz
