@@ -44,12 +44,19 @@ test_models/
 *.pkl
 *.bin
 
+# Pre-trained embeddings
+embeddings/
+*.bin.gz
+
 # Logs and outputs
 *.log
 logs/
 outputs/
 results/
 experiments_summary.json
+
+# W&B (Weights & Biases)
+wandb/
 
 # Jupyter
 .ipynb_checkpoints/
