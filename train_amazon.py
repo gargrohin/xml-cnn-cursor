@@ -17,7 +17,7 @@ import wandb
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'src'))
 
 from model import XMLCNN
-from data_loader_amazon import load_amazon_dataset, create_amazon_dataloaders
+from data_loader_amazon import load_amazon_dataset, create_amazon_dataloaders, load_word2vec_embeddings
 from metrics import precision_at_k, ndcg_at_k
 
 
@@ -37,6 +37,8 @@ def parse_args():
     # Model
     parser.add_argument('--embedding_dim', type=int, default=300,
                         help='Embedding dimension')
+    parser.add_argument('--word2vec_path', type=str, default=None,
+                        help='Path to pre-trained Word2Vec file (.bin or .bin.gz). If not provided, uses random initialization.')
     parser.add_argument('--filter_sizes', type=int, nargs='+', default=[2, 3, 4, 5],
                         help='CNN filter sizes (paper uses [2,3,4,5])')
     parser.add_argument('--num_filters', type=int, default=128,
@@ -88,13 +90,14 @@ def parse_args():
     return parser.parse_args()
 
 
-def train_epoch(model, dataloader, criterion, optimizer, device, grad_clip):
-    """Train for one epoch"""
+def train_epoch(model, dataloader, criterion, optimizer, device, grad_clip, epoch, global_step, log_interval=50, use_wandb=True):
+    """Train for one epoch with batch-level logging"""
     model.train()
     total_loss = 0
+    running_loss = 0
     
     pbar = tqdm(dataloader, desc='Training')
-    for texts, labels in pbar:
+    for batch_idx, (texts, labels) in enumerate(pbar):
         texts = texts.to(device)
         labels = labels.to(device)
         
@@ -109,10 +112,30 @@ def train_epoch(model, dataloader, criterion, optimizer, device, grad_clip):
             torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
         optimizer.step()
         
-        total_loss += loss.item()
-        pbar.set_postfix({'loss': loss.item()})
+        # Track losses
+        batch_loss = loss.item()
+        total_loss += batch_loss
+        running_loss += batch_loss
+        
+        # Update progress bar
+        pbar.set_postfix({'loss': batch_loss, 'avg_loss': total_loss / (batch_idx + 1)})
+        
+        # Log to W&B every N iterations
+        if use_wandb and (batch_idx + 1) % log_interval == 0:
+            avg_loss_interval = running_loss / log_interval
+            wandb.log({
+                'train/batch_loss': batch_loss,
+                'train/avg_loss': total_loss / (batch_idx + 1),
+                'train/running_avg_loss': avg_loss_interval,
+                'train/global_step': global_step,
+                'train/epoch': epoch,
+                'train/batch': batch_idx + 1
+            }, step=global_step)
+            running_loss = 0
+        
+        global_step += 1
     
-    return total_loss / len(dataloader)
+    return total_loss / len(dataloader), global_step
 
 
 def evaluate(model, dataloader, criterion, device, k_values=[1, 3, 5]):
@@ -163,12 +186,15 @@ def main():
     # Device setup
     if args.device == 'auto':
         # Automatically choose best available device
-        if torch.backends.mps.is_available():
+        if torch.cuda.is_available():
+            args.device = 'cuda'
+            num_gpus = torch.cuda.device_count()
+            print(f"✓ Auto-selected: CUDA with {num_gpus} GPU(s)")
+            for i in range(num_gpus):
+                print(f"  GPU {i}: {torch.cuda.get_device_name(i)}")
+        elif torch.backends.mps.is_available():
             args.device = 'mps'
             print("✓ Auto-selected: MPS (Apple Silicon GPU)")
-        elif torch.cuda.is_available():
-            args.device = 'cuda'
-            print("✓ Auto-selected: CUDA GPU")
         else:
             args.device = 'cpu'
             print("✓ Auto-selected: CPU")
@@ -177,18 +203,28 @@ def main():
         if args.device == 'cuda' and not torch.cuda.is_available():
             print("⚠️  CUDA not available, falling back to MPS/CPU...")
             args.device = 'mps' if torch.backends.mps.is_available() else 'cpu'
+        elif args.device == 'cuda':
+            num_gpus = torch.cuda.device_count()
+            print(f"✓ Using CUDA with {num_gpus} GPU(s)")
+            for i in range(num_gpus):
+                print(f"  GPU {i}: {torch.cuda.get_device_name(i)}")
         
         if args.device == 'mps' and not torch.backends.mps.is_available():
             print("⚠️  MPS not available, falling back to CPU...")
             args.device = 'cpu'
     
     device = torch.device(args.device)
+    use_multi_gpu = args.device == 'cuda' and torch.cuda.device_count() > 1
     print(f"Using device: {device}")
+    if use_multi_gpu:
+        print(f"Multi-GPU training enabled: {torch.cuda.device_count()} GPUs")
     print()
     
     # Initialize Weights & Biases
     if not args.no_wandb:
-        wandb_run_name = args.wandb_run_name or f"amazon-{args.filter_sizes}-{args.num_filters}f-{args.hidden_dim}h"
+        # Update run name to include GPU info
+        gpu_suffix = f"-{torch.cuda.device_count()}xH100" if args.device == 'cuda' else ""
+        wandb_run_name = args.wandb_run_name or f"amazon-{args.filter_sizes}-{args.num_filters}f-{args.hidden_dim}h{gpu_suffix}"
         wandb.init(
             project=args.wandb_project,
             name=wandb_run_name,
@@ -211,6 +247,23 @@ def main():
         max_length=args.max_length
     )
     
+    # Load pre-trained Word2Vec embeddings if provided
+    pretrained_embeddings = None
+    if args.word2vec_path:
+        print("\n" + "=" * 80)
+        print("LOADING PRE-TRAINED WORD2VEC EMBEDDINGS (as per paper)")
+        print("=" * 80)
+        pretrained_embeddings = load_word2vec_embeddings(
+            vocab, 
+            args.word2vec_path, 
+            args.embedding_dim
+        )
+        print(f"✓ Embedding matrix shape: {pretrained_embeddings.shape}")
+    else:
+        print("\n⚠️  WARNING: No Word2Vec embeddings provided - using random initialization")
+        print("   Paper uses pre-trained Word2Vec (GoogleNews-vectors-negative300)")
+        print("   Download from: https://drive.google.com/file/d/0B7XkCwpI5KDYNlNUTTlSS21pQmM/edit")
+    
     # Test mode: use subset
     if args.test_mode:
         print()
@@ -225,12 +278,15 @@ def main():
         print(f"  Test samples: {len(test_dataset):,}")
     
     # Create dataloaders
+    # Enable pin_memory for CUDA for faster data transfer
+    pin_memory = (args.device == 'cuda')
+    
     train_loader = DataLoader(
         train_dataset,
         batch_size=args.batch_size,
         shuffle=True,
         num_workers=args.num_workers,
-        pin_memory=False  # MPS doesn't support pin_memory yet
+        pin_memory=pin_memory
     )
     
     test_loader = DataLoader(
@@ -238,7 +294,7 @@ def main():
         batch_size=args.batch_size,
         shuffle=False,
         num_workers=args.num_workers,
-        pin_memory=False
+        pin_memory=pin_memory
     )
     
     print()
@@ -255,12 +311,22 @@ def main():
         num_filters=args.num_filters,
         num_pooling_chunks=args.num_pooling_chunks,
         hidden_dim=args.hidden_dim,
-        dropout=args.dropout
-    ).to(device)
+        dropout=args.dropout,
+        pretrained_embeddings=pretrained_embeddings
+    )
+    
+    # Enable multi-GPU training if available
+    if use_multi_gpu:
+        print(f"Wrapping model with DataParallel for {torch.cuda.device_count()} GPUs")
+        model = nn.DataParallel(model)
+    
+    model = model.to(device)
     
     # Count parameters
-    total_params = sum(p.numel() for p in model.parameters())
-    trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    # For DataParallel, access the module directly
+    param_model = model.module if use_multi_gpu else model
+    total_params = sum(p.numel() for p in param_model.parameters())
+    trainable_params = sum(p.numel() for p in param_model.parameters() if p.requires_grad)
     
     print(f"Model: XML-CNN")
     print(f"  Vocabulary size: {len(vocab):,}")
@@ -272,6 +338,9 @@ def main():
     print(f"  Total parameters: {total_params:,}")
     print(f"  Trainable parameters: {trainable_params:,}")
     print(f"  Model size: ~{total_params * 4 / 1024 / 1024:.2f} MB")
+    if use_multi_gpu:
+        print(f"  Multi-GPU: DataParallel across {torch.cuda.device_count()} GPUs")
+        print(f"  Effective batch size: {args.batch_size * torch.cuda.device_count()}")
     
     # Log model info to wandb
     if not args.no_wandb:
@@ -280,8 +349,18 @@ def main():
             'trainable_params': trainable_params,
             'model_size_mb': total_params * 4 / 1024 / 1024,
             'vocab_size': len(vocab),
-            'num_labels': num_labels
+            'num_labels': num_labels,
+            'num_gpus': torch.cuda.device_count() if use_multi_gpu else 1,
+            'effective_batch_size': args.batch_size * (torch.cuda.device_count() if use_multi_gpu else 1),
+            'log_interval': 50  # Log every 50 batches
         })
+        
+        # Define custom charts for better visualization
+        wandb.define_metric("train/global_step")
+        wandb.define_metric("train/*", step_metric="train/global_step")
+        wandb.define_metric("val/*", step_metric="global_step")
+        wandb.define_metric("epoch")
+        wandb.define_metric("learning_rate", step_metric="global_step")
     
     # Loss and optimizer
     criterion = nn.BCEWithLogitsLoss()
@@ -301,13 +380,18 @@ def main():
     
     best_metric = 0
     patience_counter = 0
+    global_step = 0  # Track global step across all epochs
     
     for epoch in range(args.epochs):
         print(f"Epoch {epoch + 1}/{args.epochs}")
         print("-" * 40)
         
-        # Train
-        train_loss = train_epoch(model, train_loader, criterion, optimizer, device, args.grad_clip)
+        # Train with batch-level logging
+        train_loss, global_step = train_epoch(
+            model, train_loader, criterion, optimizer, device, args.grad_clip,
+            epoch=epoch + 1, global_step=global_step, log_interval=50,
+            use_wandb=(not args.no_wandb)
+        )
         print(f"Train Loss: {train_loss:.4f}")
         
         # Evaluate
@@ -322,19 +406,20 @@ def main():
         current_lr = optimizer.param_groups[0]['lr']
         print(f"Learning Rate: {current_lr:.6f}")
         
-        # Log to wandb
+        # Log epoch-level metrics to wandb
         if not args.no_wandb:
             wandb_log = {
                 'epoch': epoch + 1,
-                'train/loss': train_loss,
+                'train/epoch_loss': train_loss,
                 'val/loss': val_loss,
                 'learning_rate': current_lr,
+                'global_step': global_step,
             }
             # Add all validation metrics
             for metric_name, metric_value in val_metrics.items():
                 wandb_log[f'val/{metric_name}'] = metric_value
             
-            wandb.log(wandb_log)
+            wandb.log(wandb_log, step=global_step)
         
         # Save best model
         if val_metrics['P@1'] > best_metric:
@@ -342,12 +427,15 @@ def main():
             patience_counter = 0
             
             save_path = os.path.join(args.save_dir, 'best_model.pt')
+            # Save the unwrapped model for DataParallel
+            model_to_save = model.module if use_multi_gpu else model
             torch.save({
                 'epoch': epoch,
-                'model_state_dict': model.state_dict(),
+                'model_state_dict': model_to_save.state_dict(),
                 'optimizer_state_dict': optimizer.state_dict(),
                 'metrics': val_metrics,
-                'args': vars(args)
+                'args': vars(args),
+                'num_gpus': torch.cuda.device_count() if use_multi_gpu else 1
             }, save_path)
             print(f"✓ Saved best model (P@1: {best_metric:.4f})")
         else:

@@ -74,6 +74,69 @@ def build_vocabulary(samples, max_vocab_size=50000, min_freq=2):
     return vocab, word_freq
 
 
+def load_word2vec_embeddings(vocab, embedding_path, embedding_dim=300):
+    """
+    Load pre-trained Word2Vec embeddings for vocabulary
+    
+    Args:
+        vocab: Vocabulary dictionary (word -> index)
+        embedding_path: Path to Word2Vec binary file
+        embedding_dim: Dimension of embeddings (default: 300)
+        
+    Returns:
+        embedding_matrix: Numpy array of shape (vocab_size, embedding_dim)
+    """
+    from gensim.models import KeyedVectors
+    
+    import time
+    
+    print(f"\n📥 Loading Word2Vec embeddings from {embedding_path}...")
+    print("   This may take 2-3 minutes for the first load (1.6GB file)...")
+    print("   Status: Checking file exists...", flush=True)
+    
+    # Load pre-trained embeddings
+    if not os.path.exists(embedding_path):
+        raise FileNotFoundError(
+            f"Word2Vec file not found: {embedding_path}\n"
+            f"Please download GoogleNews-vectors-negative300.bin.gz from:\n"
+            f"https://drive.google.com/file/d/0B7XkCwpI5KDYNlNUTTlSS21pQmM/edit?usp=sharing"
+        )
+    
+    print("   Status: Reading and decompressing file...", flush=True)
+    # Load pretrained embeddings (handles .bin and .bin.gz)
+    start_time = time.time()
+    word2vec = KeyedVectors.load_word2vec_format(embedding_path, binary=True)
+    load_time = time.time() - start_time
+    print(f"   ✓ Loaded {len(word2vec):,} pre-trained vectors in {load_time:.1f}s", flush=True)
+    
+    # Initialize embedding matrix with random values (for OOV words)
+    print(f"\n🔧 Building embedding matrix for vocabulary...", flush=True)
+    print(f"   Vocab size: {len(vocab):,} words")
+    print(f"   Embedding dim: {embedding_dim}")
+    print(f"   Status: Initializing random embeddings...", flush=True)
+    
+    vocab_size = len(vocab)
+    embedding_matrix = np.random.uniform(-0.1, 0.1, (vocab_size, embedding_dim)).astype(np.float32)
+    
+    # Set padding vector to zeros
+    embedding_matrix[vocab['<PAD>']] = np.zeros(embedding_dim)
+    
+    # Fill in embeddings for words in vocabulary
+    print(f"   Status: Matching vocabulary words with Word2Vec...", flush=True)
+    found = 0
+    for word, idx in vocab.items():
+        if word in word2vec:
+            embedding_matrix[idx] = word2vec[word]
+            found += 1
+    
+    coverage = 100.0 * found / vocab_size
+    print(f"   ✓ Coverage: {found:,}/{vocab_size:,} words found in Word2Vec ({coverage:.2f}%)")
+    print(f"   ✓ OOV words: {vocab_size - found:,} (using random initialization)")
+    print(f"\n✅ Pre-trained Word2Vec embeddings ready!\n", flush=True)
+    
+    return embedding_matrix
+
+
 def tokenize_text(text, vocab, max_length=500):
     """
     Tokenize and encode text
