@@ -11,6 +11,7 @@ import torch.optim as optim
 from torch.utils.data import DataLoader, Subset
 import numpy as np
 from tqdm import tqdm
+import wandb
 
 # Add src to path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'src'))
@@ -36,8 +37,8 @@ def parse_args():
     # Model
     parser.add_argument('--embedding_dim', type=int, default=300,
                         help='Embedding dimension')
-    parser.add_argument('--filter_sizes', type=int, nargs='+', default=[2, 4, 8],
-                        help='CNN filter sizes')
+    parser.add_argument('--filter_sizes', type=int, nargs='+', default=[2, 3, 4, 5],
+                        help='CNN filter sizes (paper uses [2,3,4,5])')
     parser.add_argument('--num_filters', type=int, default=128,
                         help='Number of filters per size')
     parser.add_argument('--num_pooling_chunks', type=int, default=3,
@@ -75,6 +76,14 @@ def parse_args():
                         help='Run in test mode with small subset')
     parser.add_argument('--test_samples', type=int, default=1000,
                         help='Number of samples for test mode')
+    
+    # Logging
+    parser.add_argument('--wandb_project', type=str, default='xml-cnn-reproduction',
+                        help='Weights & Biases project name')
+    parser.add_argument('--wandb_run_name', type=str, default=None,
+                        help='Weights & Biases run name')
+    parser.add_argument('--no_wandb', action='store_true',
+                        help='Disable Weights & Biases logging')
     
     return parser.parse_args()
 
@@ -177,6 +186,19 @@ def main():
     print(f"Using device: {device}")
     print()
     
+    # Initialize Weights & Biases
+    if not args.no_wandb:
+        wandb_run_name = args.wandb_run_name or f"amazon-{args.filter_sizes}-{args.num_filters}f-{args.hidden_dim}h"
+        wandb.init(
+            project=args.wandb_project,
+            name=wandb_run_name,
+            config=vars(args)
+        )
+        print("✓ Weights & Biases initialized")
+        print(f"  Project: {args.wandb_project}")
+        print(f"  Run: {wandb_run_name}")
+        print()
+    
     # Load data
     print("-" * 80)
     print("LOADING DATA")
@@ -251,6 +273,16 @@ def main():
     print(f"  Trainable parameters: {trainable_params:,}")
     print(f"  Model size: ~{total_params * 4 / 1024 / 1024:.2f} MB")
     
+    # Log model info to wandb
+    if not args.no_wandb:
+        wandb.config.update({
+            'total_params': total_params,
+            'trainable_params': trainable_params,
+            'model_size_mb': total_params * 4 / 1024 / 1024,
+            'vocab_size': len(vocab),
+            'num_labels': num_labels
+        })
+    
     # Loss and optimizer
     criterion = nn.BCEWithLogitsLoss()
     optimizer = optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
@@ -290,6 +322,20 @@ def main():
         current_lr = optimizer.param_groups[0]['lr']
         print(f"Learning Rate: {current_lr:.6f}")
         
+        # Log to wandb
+        if not args.no_wandb:
+            wandb_log = {
+                'epoch': epoch + 1,
+                'train/loss': train_loss,
+                'val/loss': val_loss,
+                'learning_rate': current_lr,
+            }
+            # Add all validation metrics
+            for metric_name, metric_value in val_metrics.items():
+                wandb_log[f'val/{metric_name}'] = metric_value
+            
+            wandb.log(wandb_log)
+        
         # Save best model
         if val_metrics['P@1'] > best_metric:
             best_metric = val_metrics['P@1']
@@ -320,6 +366,13 @@ def main():
     print("=" * 80)
     print(f"Best P@1: {best_metric:.4f}")
     print(f"Model saved to: {args.save_dir}/best_model.pt")
+    
+    # Log final summary to wandb
+    if not args.no_wandb:
+        wandb.run.summary['best_p@1'] = best_metric
+        wandb.run.summary['total_epochs'] = epoch + 1
+        wandb.finish()
+        print("✓ Weights & Biases run completed")
 
 
 if __name__ == '__main__':
