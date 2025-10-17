@@ -11,7 +11,6 @@ WORD2VEC_PATH="embeddings/GoogleNews-vectors-negative300.bin.gz"
 TIMESTAMP=$(date '+%Y%m%d_%H%M%S')
 LOG_DIR="logs"
 LOG_FILE="${LOG_DIR}/training_w2v_${TIMESTAMP}.log"
-PID_FILE="${LOG_DIR}/training_pid.txt"
 
 # Create logs directory
 mkdir -p "$LOG_DIR"
@@ -39,11 +38,20 @@ fi
 
 echo "✓ Word2Vec embeddings found"
 echo ""
-echo "Starting training in background..."
+echo "================================================================================"
+echo "Starting Training (foreground with live output)"
+echo "================================================================================"
+echo ""
+echo "Training will run with visible output."
+echo "Log file: ${LOG_FILE}"
+echo ""
+echo "Expected duration: ~5 hours on 8x H100 GPUs"
+echo "Expected P@1 with Word2Vec: ~93%+ (previous without: 91.88%)"
+echo ""
+echo "================================================================================"
 echo ""
 
-# Activate conda environment and run training
-nohup bash -c "
+# Activate conda environment and run training (foreground with tee for logging)
 source $(conda info --base)/etc/profile.d/conda.sh
 conda activate xml-cnn
 
@@ -63,50 +71,13 @@ python train_amazon.py \
     --epochs 20 \
     --lr 0.001 \
     --weight_decay 0.0 \
-    --lr_schedule 10 15 \
-    --lr_decay 0.5 \
     --grad_clip 5.0 \
     --early_stopping_patience 3 \
     --device auto \
-    --seed 42 \
-    --num_workers 4
-" > "$LOG_FILE" 2>&1 &
+    --num_workers 4 | tee "$LOG_FILE"
 
-# Save PID
-TRAIN_PID=$!
-echo $TRAIN_PID > "$PID_FILE"
-
-echo "✓ Training started!"
-echo ""
-echo "Process ID: $TRAIN_PID"
-echo "Log file:   $LOG_FILE"
 echo ""
 echo "================================================================================"
-echo "Monitor Progress:"
+echo "Training completed!"
 echo "================================================================================"
-echo ""
-echo "  # Live monitoring (filtered for key metrics):"
-echo "    bash scripts/run_training_monitor.sh"
-echo ""
-echo "  # Full logs:"
-echo "    tail -f $LOG_FILE"
-echo ""
-echo "  # Check status:"
-echo "    ps -p $TRAIN_PID"
-echo ""
-echo "  # Stop training:"
-echo "    kill $TRAIN_PID"
-echo ""
-echo "  # W&B Dashboard:"
-echo "    Check your W&B run (link will appear in logs)"
-echo ""
-echo "================================================================================"
-echo ""
-echo "Expected Results (based on previous run WITHOUT Word2Vec):"
-echo "  - Previous P@1: 91.88%"
-echo "  - Expected P@1 WITH Word2Vec: ~93%+ (should match or exceed paper)"
-echo ""
-echo "Training will take approximately 5 hours on 8x H100 GPUs."
-echo "The model will automatically save the best checkpoint based on validation loss."
-echo ""
 
