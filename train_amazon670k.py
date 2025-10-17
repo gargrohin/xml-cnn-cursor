@@ -164,15 +164,12 @@ def evaluate(model, dataloader, criterion, device, k_values=[1, 3, 5]):
     all_predictions = np.vstack(all_predictions)
     all_labels = np.vstack(all_labels)
     
-    # Compute metrics
+    # Compute metrics efficiently (one argsort per sample instead of 2*len(k_values))
     avg_loss = total_loss / len(dataloader)
-    metrics = {}
     
-    for k in k_values:
-        p_at_k = precision_at_k(all_labels, all_predictions, k)
-        n_at_k = ndcg_at_k(all_labels, all_predictions, k)
-        metrics[f'P@{k}'] = p_at_k
-        metrics[f'NDCG@{k}'] = n_at_k
+    # Use efficient batch computation
+    from metrics import compute_metrics_efficient
+    metrics = compute_metrics_efficient(all_labels, all_predictions, k_values)
     
     return avg_loss, metrics
 

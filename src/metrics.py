@@ -1,5 +1,6 @@
 """
 Evaluation metrics for extreme multi-label classification
+Optimized version with efficient batch computation
 """
 
 import numpy as np
@@ -9,7 +10,7 @@ from sklearn.metrics import f1_score
 
 def precision_at_k(y_true, y_pred_scores, k=5):
     """
-    Compute Precision@K
+    Compute Precision@K (optimized version)
     
     Args:
         y_true: True labels (n_samples, n_labels) - binary or sparse
@@ -20,30 +21,24 @@ def precision_at_k(y_true, y_pred_scores, k=5):
         Average precision@k across all samples
     """
     n_samples = y_true.shape[0]
-    precisions = []
     
+    # Get top-k indices for all samples at once (vectorized)
+    # argsort returns indices in ascending order, so we take last k and reverse
+    top_k_indices = np.argsort(y_pred_scores, axis=1)[:, -k:][:, ::-1]
+    
+    # For each sample, count correct predictions in top-k
+    precisions = np.zeros(n_samples)
     for i in range(n_samples):
-        # Get true labels for this sample
-        if hasattr(y_true, 'toarray'):
-            true_labels = y_true[i].toarray().flatten()
-        else:
-            true_labels = y_true[i]
-        
-        # Get top-k predictions
-        top_k_indices = np.argsort(y_pred_scores[i])[-k:][::-1]
-        
-        # Count how many of top-k predictions are correct
-        n_correct = sum(true_labels[idx] for idx in top_k_indices)
-        
-        # Precision@k for this sample
-        precisions.append(n_correct / k)
+        true_labels = y_true[i] if not hasattr(y_true, 'toarray') else y_true[i].toarray().flatten()
+        n_correct = np.sum(true_labels[top_k_indices[i]])
+        precisions[i] = n_correct / k
     
     return np.mean(precisions)
 
 
 def ndcg_at_k(y_true, y_pred_scores, k=5):
     """
-    Compute Normalized Discounted Cumulative Gain @ K
+    Compute Normalized Discounted Cumulative Gain @ K (optimized version)
     
     Args:
         y_true: True labels (n_samples, n_labels) - binary or sparse
@@ -54,35 +49,86 @@ def ndcg_at_k(y_true, y_pred_scores, k=5):
         Average NDCG@k across all samples
     """
     n_samples = y_true.shape[0]
-    ndcgs = []
     
+    # Get top-k indices for all samples at once (vectorized)
+    top_k_indices = np.argsort(y_pred_scores, axis=1)[:, -k:][:, ::-1]
+    
+    # Precompute discount factors for DCG
+    discount = 1.0 / np.log2(np.arange(2, k + 2))  # ranks 1 to k
+    
+    ndcgs = np.zeros(n_samples)
     for i in range(n_samples):
-        # Get true labels for this sample
-        if hasattr(y_true, 'toarray'):
-            true_labels = y_true[i].toarray().flatten()
-        else:
-            true_labels = y_true[i]
-        
-        # Get top-k predictions
-        top_k_indices = np.argsort(y_pred_scores[i])[-k:][::-1]
+        true_labels = y_true[i] if not hasattr(y_true, 'toarray') else y_true[i].toarray().flatten()
         
         # Compute DCG@k
-        dcg = 0.0
-        for rank, idx in enumerate(top_k_indices, start=1):
-            if true_labels[idx] > 0:
-                dcg += 1.0 / np.log2(rank + 1)
+        relevance = true_labels[top_k_indices[i]]
+        dcg = np.sum(relevance * discount)
         
         # Compute ideal DCG@k
         n_relevant = int(true_labels.sum())
-        idcg = sum(1.0 / np.log2(rank + 1) for rank in range(1, min(k, n_relevant) + 1))
-        
-        # Compute NDCG@k
-        if idcg > 0:
-            ndcgs.append(dcg / idcg)
+        if n_relevant > 0:
+            idcg = np.sum(discount[:min(k, n_relevant)])
+            ndcgs[i] = dcg / idcg
         else:
-            ndcgs.append(0.0)
+            ndcgs[i] = 0.0
     
     return np.mean(ndcgs)
+
+
+def compute_metrics_efficient(y_true, y_pred_scores, k_values=[1, 3, 5]):
+    """
+    Compute P@k and NDCG@k for multiple k values efficiently
+    Does ONE argsort per sample instead of 2*len(k_values)
+    
+    Args:
+        y_true: True labels (n_samples, n_labels)
+        y_pred_scores: Predicted scores (n_samples, n_labels)
+        k_values: List of k values to compute
+    
+    Returns:
+        Dictionary of metrics {P@k: value, NDCG@k: value}
+    """
+    n_samples = y_true.shape[0]
+    max_k = max(k_values)
+    
+    # Get top-max_k indices for all samples ONCE
+    top_k_indices = np.argsort(y_pred_scores, axis=1)[:, -max_k:][:, ::-1]
+    
+    # Precompute discount factors
+    discount = 1.0 / np.log2(np.arange(2, max_k + 2))
+    
+    # Initialize results
+    results = {}
+    p_at_k_results = {k: [] for k in k_values}
+    ndcg_at_k_results = {k: [] for k in k_values}
+    
+    # Compute all metrics in one pass
+    for i in range(n_samples):
+        true_labels = y_true[i] if not hasattr(y_true, 'toarray') else y_true[i].toarray().flatten()
+        
+        # Compute for all k values using the same top_k_indices
+        for k in k_values:
+            # Precision@k
+            n_correct = np.sum(true_labels[top_k_indices[i, :k]])
+            p_at_k_results[k].append(n_correct / k)
+            
+            # NDCG@k
+            relevance = true_labels[top_k_indices[i, :k]]
+            dcg = np.sum(relevance * discount[:k])
+            
+            n_relevant = int(true_labels.sum())
+            if n_relevant > 0:
+                idcg = np.sum(discount[:min(k, n_relevant)])
+                ndcg_at_k_results[k].append(dcg / idcg)
+            else:
+                ndcg_at_k_results[k].append(0.0)
+    
+    # Average results
+    for k in k_values:
+        results[f'P@{k}'] = np.mean(p_at_k_results[k])
+        results[f'NDCG@{k}'] = np.mean(ndcg_at_k_results[k])
+    
+    return results
 
 
 def evaluate_model(model, data_loader, device, k_values=[1, 3, 5]):
@@ -118,12 +164,8 @@ def evaluate_model(model, data_loader, device, k_values=[1, 3, 5]):
     y_true = np.vstack(all_labels)
     y_scores = np.vstack(all_scores)
     
-    # Compute metrics
-    results = {}
-    
-    for k in k_values:
-        results[f'P@{k}'] = precision_at_k(y_true, y_scores, k=k)
-        results[f'NDCG@{k}'] = ndcg_at_k(y_true, y_scores, k=k)
+    # Compute metrics efficiently
+    results = compute_metrics_efficient(y_true, y_scores, k_values)
     
     return results
 
@@ -161,7 +203,7 @@ def print_metrics(results, dataset_name=''):
 
 def compute_metrics_batch(y_true, y_pred_scores, k_values=[1, 3, 5]):
     """
-    Compute all metrics for a batch
+    Compute all metrics for a batch (uses efficient implementation)
     
     Args:
         y_true: True labels
@@ -171,12 +213,4 @@ def compute_metrics_batch(y_true, y_pred_scores, k_values=[1, 3, 5]):
     Returns:
         Dictionary of metrics
     """
-    results = {}
-    
-    for k in k_values:
-        results[f'P@{k}'] = precision_at_k(y_true, y_pred_scores, k=k)
-        results[f'NDCG@{k}'] = ndcg_at_k(y_true, y_pred_scores, k=k)
-    
-    return results
-
-
+    return compute_metrics_efficient(y_true, y_pred_scores, k_values)
