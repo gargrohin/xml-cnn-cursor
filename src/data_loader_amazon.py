@@ -215,9 +215,16 @@ def load_amazon_dataset(data_dir, max_vocab_size=50000, min_freq=2, max_length=5
         vocab: Vocabulary dictionary
         num_labels: Number of labels
     """
-    # Load raw data
+    # Load raw data - check for both naming patterns
+    # Amazon-13K uses: trn.json.gz, tst.json.gz
+    # Amazon-670K uses: trn.raw.json.gz, tst.raw.json.gz
     train_path = os.path.join(data_dir, 'trn.json.gz')
+    if not os.path.exists(train_path):
+        train_path = os.path.join(data_dir, 'trn.raw.json.gz')
+    
     test_path = os.path.join(data_dir, 'tst.json.gz')
+    if not os.path.exists(test_path):
+        test_path = os.path.join(data_dir, 'tst.raw.json.gz')
     
     train_samples = load_amazon_json(train_path)
     test_samples = load_amazon_json(test_path)
