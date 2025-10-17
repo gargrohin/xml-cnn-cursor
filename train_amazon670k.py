@@ -142,10 +142,20 @@ def train_epoch(model, dataloader, criterion, optimizer, device, grad_clip, epoc
 
 def evaluate(model, dataloader, criterion, device, k_values=[1, 3, 5]):
     """Evaluate model"""
+    import time
+    
+    print("\n" + "="*80)
+    print("EVALUATION STARTED")
+    print("="*80)
+    
     model.eval()
     total_loss = 0
     all_predictions = []
     all_labels = []
+    
+    # Step 1: Forward pass through model
+    print(f"Step 1/3: Running forward pass on {len(dataloader)} batches...")
+    step_start = time.time()
     
     with torch.no_grad():
         for texts, labels in tqdm(dataloader, desc='Evaluating'):
@@ -160,16 +170,37 @@ def evaluate(model, dataloader, criterion, device, k_values=[1, 3, 5]):
             all_predictions.append(torch.sigmoid(outputs).cpu().numpy())
             all_labels.append(labels.cpu().numpy())
     
-    # Concatenate all batches
+    step_time = time.time() - step_start
+    print(f"✓ Forward pass completed in {step_time:.1f}s")
+    
+    # Step 2: Concatenate batches
+    print(f"\nStep 2/3: Concatenating {len(all_predictions)} batches...")
+    step_start = time.time()
+    
     all_predictions = np.vstack(all_predictions)
     all_labels = np.vstack(all_labels)
     
-    # Compute metrics efficiently (one argsort per sample instead of 2*len(k_values))
+    step_time = time.time() - step_start
+    print(f"✓ Concatenation completed in {step_time:.1f}s")
+    print(f"  Shape: {all_predictions.shape[0]:,} samples × {all_predictions.shape[1]:,} labels")
+    
+    # Step 3: Compute metrics
+    print(f"\nStep 3/3: Computing metrics (P@k and NDCG@k for k={k_values})...")
+    print(f"  Note: This involves sorting {all_predictions.shape[1]:,} predictions per sample")
+    step_start = time.time()
+    
     avg_loss = total_loss / len(dataloader)
     
     # Use efficient batch computation
     from metrics import compute_metrics_efficient
     metrics = compute_metrics_efficient(all_labels, all_predictions, k_values)
+    
+    step_time = time.time() - step_start
+    print(f"✓ Metrics computed in {step_time:.1f}s")
+    
+    print("="*80)
+    print(f"EVALUATION COMPLETE")
+    print("="*80 + "\n")
     
     return avg_loss, metrics
 
