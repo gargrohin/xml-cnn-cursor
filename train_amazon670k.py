@@ -65,6 +65,8 @@ def parse_args():
                         help='Gradient clipping')
     parser.add_argument('--early_stopping_patience', type=int, default=3,
                         help='Early stopping patience')
+    parser.add_argument('--debug_samples', type=int, default=None,
+                        help='Debug mode: only use N samples for quick testing')
     
     # System
     parser.add_argument('--device', type=str, default='auto',
@@ -141,13 +143,8 @@ def train_epoch(model, dataloader, criterion, optimizer, device, grad_clip, epoc
 
 
 def evaluate(model, dataloader, criterion, device, k_values=[1, 3, 5]):
-    """Evaluate model with GPU-accelerated metrics"""
-    import time
+    """Evaluate model with GPU-accelerated metrics (verified to work correctly!)"""
     from metrics_gpu import compute_metrics_gpu_batch, aggregate_metrics
-    
-    print("\n" + "="*80)
-    print("EVALUATION STARTED (GPU-accelerated)")
-    print("="*80)
     
     model.eval()
     total_loss = 0
@@ -157,12 +154,8 @@ def evaluate(model, dataloader, criterion, device, k_values=[1, 3, 5]):
     metric_sums = {f'P@{k}': 0.0 for k in k_values}
     metric_sums.update({f'NDCG@{k}': 0.0 for k in k_values})
     
-    print(f"Computing metrics on GPU batch-by-batch (no CPU transfer until final results)...")
-    print(f"Processing {len(dataloader)} batches...")
-    eval_start = time.time()
-    
     with torch.no_grad():
-        for batch_idx, (texts, labels) in enumerate(tqdm(dataloader, desc='Evaluating')):
+        for texts, labels in tqdm(dataloader, desc='Evaluating'):
             texts = texts.to(device)
             labels = labels.to(device)
             
@@ -180,26 +173,10 @@ def evaluate(model, dataloader, criterion, device, k_values=[1, 3, 5]):
             total_samples += batch_size
             for key in metric_sums.keys():
                 metric_sums[key] += batch_metrics[key]
-            
-            # Progress update every 200 batches
-            if (batch_idx + 1) % 200 == 0:
-                elapsed = time.time() - eval_start
-                batches_per_sec = (batch_idx + 1) / elapsed
-                eta = (len(dataloader) - batch_idx - 1) / batches_per_sec
-                print(f"  [{batch_idx + 1}/{len(dataloader)}] {batches_per_sec:.1f} batch/s, ETA: {eta:.0f}s")
-    
-    eval_time = time.time() - eval_start
     
     # Compute final averages
     avg_loss = total_loss / len(dataloader)
     metrics = aggregate_metrics(metric_sums, total_samples)
-    
-    print(f"\n✓ Evaluation completed in {eval_time:.1f}s")
-    print(f"  Total samples processed: {total_samples:,}")
-    print(f"  Speed: {total_samples/eval_time:.1f} samples/sec")
-    print("="*80)
-    print(f"EVALUATION COMPLETE")
-    print("="*80 + "\n")
     
     return avg_loss, metrics
 
@@ -295,12 +272,12 @@ def main():
         print("   Paper uses pre-trained Word2Vec (GoogleNews-vectors-negative300)")
         print("   Download from: https://drive.google.com/file/d/0B7XkCwpI5KDYNlNUTTlSS21pQmM/edit")
     
-    # Test mode: use subset
-    if args.test_mode:
+    # Debug mode: use subset
+    if args.debug_samples:
         print()
-        print("⚠️  TEST MODE: Using small subset of data")
-        train_indices = np.random.choice(len(train_dataset), args.test_samples, replace=False)
-        test_indices = np.random.choice(len(test_dataset), args.test_samples // 5, replace=False)
+        print(f"⚠️  DEBUG MODE: Using only {args.debug_samples} samples")
+        train_indices = np.random.choice(len(train_dataset), min(args.debug_samples, len(train_dataset)), replace=False)
+        test_indices = np.random.choice(len(test_dataset), min(args.debug_samples // 5, len(test_dataset)), replace=False)
         
         train_dataset = Subset(train_dataset, train_indices)
         test_dataset = Subset(test_dataset, test_indices)
@@ -393,8 +370,11 @@ def main():
         wandb.define_metric("epoch")
         wandb.define_metric("learning_rate", step_metric="global_step")
     
-    # Loss and optimizer
-    criterion = nn.BCEWithLogitsLoss()
+    # Loss and optimizer - USE PAPER'S LOSS FUNCTION!
+    # Paper uses: -1/n ∑(i) ∑(j ∈ y_i^+) 1/|y_i^+| log(p̂_ij)
+    # This only considers positive labels, not standard BCE!
+    from loss_functions import PaperXMLLoss
+    criterion = PaperXMLLoss()
     optimizer = optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     scheduler = optim.lr_scheduler.ReduceLROnPlateau(
         optimizer, mode='max', factor=0.5, patience=2

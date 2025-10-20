@@ -362,8 +362,11 @@ def main():
         wandb.define_metric("epoch")
         wandb.define_metric("learning_rate", step_metric="global_step")
     
-    # Loss and optimizer
-    criterion = nn.BCEWithLogitsLoss()
+    # Loss and optimizer - USE PAPER'S LOSS FUNCTION!
+    # Paper uses: -1/n ∑(i) ∑(j ∈ y_i^+) 1/|y_i^+| log(p̂_ij)
+    # This only considers positive labels, not standard BCE!
+    from loss_functions import PaperXMLLoss
+    criterion = PaperXMLLoss()
     optimizer = optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     scheduler = optim.lr_scheduler.ReduceLROnPlateau(
         optimizer, mode='max', factor=0.5, patience=2

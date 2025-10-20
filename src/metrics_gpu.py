@@ -26,7 +26,8 @@ def precision_at_k_gpu(y_true, y_pred_scores, k=5):
     top_k_labels = torch.gather(y_true, 1, top_k_indices)
     
     # Precision@k = (number of correct predictions in top-k) / k
-    precision = top_k_labels.sum(dim=1) / k
+    # Ensure float division
+    precision = top_k_labels.float().sum(dim=1) / float(k)
     
     # Return mean as CPU scalar
     return precision.mean().item()
@@ -135,17 +136,39 @@ def compute_metrics_gpu_batch(y_true, y_pred_scores, k_values=[1, 3, 5]):
     Returns:
         Dictionary with batch_size and sum of metrics (to be averaged later)
     """
+    device = y_true.device
     batch_size = y_true.shape[0]
+    max_k = max(k_values)
+    
+    # Get top-k indices ONCE for all k values (more efficient)
+    _, top_k_indices = torch.topk(y_pred_scores, max_k, dim=1, largest=True)
+    top_k_labels = torch.gather(y_true, 1, top_k_indices)
+    
+    # Precompute discount factors for NDCG
+    ranks = torch.arange(1, max_k + 1, dtype=torch.float32, device=device)
+    dcg_discounts = 1.0 / torch.log2(ranks + 1)
+    
     results = {'batch_size': batch_size}
     
     for k in k_values:
-        # Compute P@k
-        p_at_k = precision_at_k_gpu(y_true, y_pred_scores, k)
-        results[f'P@{k}'] = p_at_k * batch_size  # Sum, not average
+        # Precision@k: sum across all samples (not average!)
+        p_at_k_sum = (top_k_labels[:, :k].sum(dim=1) / float(k)).sum().item()
+        results[f'P@{k}'] = p_at_k_sum
         
-        # Compute NDCG@k (using vectorized version)
-        n_at_k = ndcg_at_k_gpu_vectorized(y_true, y_pred_scores, k)
-        results[f'NDCG@{k}'] = n_at_k * batch_size  # Sum, not average
+        # NDCG@k
+        # DCG for all samples
+        dcg = (top_k_labels[:, :k] * dcg_discounts[:k]).sum(dim=1)
+        
+        # iDCG for all samples (vectorized)
+        n_relevant = y_true.sum(dim=1).long()
+        n_relevant_clamped = torch.clamp(n_relevant, max=k)
+        mask = torch.arange(k, device=device).unsqueeze(0) < n_relevant_clamped.unsqueeze(1)
+        idcg = (dcg_discounts[:k] * mask).sum(dim=1)
+        
+        # NDCG = DCG / iDCG, sum across samples
+        ndcg = torch.where(idcg > 0, dcg / idcg, torch.zeros_like(dcg))
+        ndcg_at_k_sum = ndcg.sum().item()
+        results[f'NDCG@{k}'] = ndcg_at_k_sum
     
     return results
 
